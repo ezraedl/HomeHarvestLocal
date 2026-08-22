@@ -52,6 +52,9 @@ def scrape_property(
     sort_direction: str = "desc",
     # Pagination control
     parallel: bool = True,
+    # Per-HTTP-request timeout (seconds). Hung connections fail here so the
+    # caller thread returns; not a cap on a full paginated search.
+    request_timeout: int | float | None = 30,
 ) -> Union[pd.DataFrame, list[dict], list[Property]]:
     """
     Scrape properties from Realtor.com based on a given location and listing type.
@@ -103,6 +106,8 @@ def scrape_property(
     :param parallel: Controls pagination strategy. True (default) = fetch all pages in parallel for maximum speed.
         False = fetch pages sequentially with early termination checks (useful for rate limiting or narrow time windows).
         Sequential mode will stop paginating as soon as time-based filters indicate no more matches are possible.
+    :param request_timeout: Timeout in seconds for each HTTP request (token fetch, GraphQL post/get).
+        Default 30. A healthy paginated scrape may still take minutes; only stalled connections die here.
 
     Note: past_days and past_hours also accept timedelta objects for more Pythonic usage.
     """
@@ -199,6 +204,7 @@ def scrape_property(
         sort_direction=sort_direction,
         # Pagination control
         parallel=parallel,
+        request_timeout=request_timeout,
     )
 
     site = RealtorScraper(scraper_input)

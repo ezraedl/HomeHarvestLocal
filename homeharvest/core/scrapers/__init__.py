@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Union
 import random
+from urllib.parse import urlparse
 
 # Try to use curl_cffi for TLS fingerprinting (anti-bot measures)
 import logging
@@ -17,6 +18,22 @@ IMPERSONATE_PROFILES = [
     "edge99",         # Edge - fallback option
     "edge101",        # Newer Edge
 ]
+
+DEFAULT_REQUEST_TIMEOUT = 30
+
+
+def sanitize_proxy_for_log(proxy: str | None) -> str:
+    """Return host:port only. Never include user:pass or the full proxy URL."""
+    if not proxy:
+        return "none"
+    try:
+        parsed = urlparse(proxy if "://" in proxy else f"http://{proxy}")
+        host = parsed.hostname or "unknown"
+        port = parsed.port
+        return f"{host}:{port}" if port else host
+    except Exception:
+        return "redacted"
+
 
 def get_random_impersonate() -> str:
     """
@@ -128,6 +145,9 @@ class ScraperInput(BaseModel):
     # Pagination control
     parallel: bool = True
 
+    # Per-HTTP-request timeout (seconds). None uses DEFAULT_REQUEST_TIMEOUT.
+    request_timeout: int | float | None = DEFAULT_REQUEST_TIMEOUT
+
 
 class Scraper:
     # Shared HTTP session for non-proxy runs.
@@ -195,7 +215,12 @@ class Scraper:
             # Configure proxy
             proxies = {"http": self.proxy, "https": self.proxy}
             self.session.proxies.update(proxies)
-            logger.info(f"[HOMEHARVEST] Session proxy configured: {self.proxy[:50]}... (session type: {type(self.session).__module__}.{type(self.session).__name__})")
+            logger.info(
+                "[HOMEHARVEST] Session proxy configured: proxy_enabled=True proxy_host_port=%s (session type: %s.%s)",
+                sanitize_proxy_for_log(self.proxy),
+                type(self.session).__module__,
+                type(self.session).__name__,
+            )
         else:
             # Use shared session when no proxy is needed
             if not Scraper.session:
@@ -277,6 +302,9 @@ class Scraper:
         # Pagination control
         self.parallel = scraper_input.parallel
 
+        timeout = scraper_input.request_timeout
+        self.request_timeout = DEFAULT_REQUEST_TIMEOUT if timeout is None else timeout
+
     def search(self) -> list[Union[Property | dict]]: ...
 
     @staticmethod
@@ -285,8 +313,9 @@ class Scraper:
     def handle_location(self): ...
 
     @staticmethod
-    def get_access_token():
+    def get_access_token(request_timeout: int | float | None = DEFAULT_REQUEST_TIMEOUT):
         device_id = str(uuid.uuid4()).upper()
+        timeout = DEFAULT_REQUEST_TIMEOUT if request_timeout is None else request_timeout
 
         # Use curl_cffi session for TLS fingerprinting if available
         if USE_CURL_CFFI:
@@ -312,6 +341,7 @@ class Scraper:
                             "client_app_id": "rdc_mobile_native,24.21.23.679885,iphone",
                         }
                     ),
+                    timeout=timeout,
                 )
         else:
             response = requests.post(
@@ -333,6 +363,7 @@ class Scraper:
                         "client_app_id": "rdc_mobile_native,24.21.23.679885,iphone",
                     }
                 ),
+                timeout=timeout,
             )
 
         data = response.json()

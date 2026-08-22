@@ -77,12 +77,18 @@ class RealtorScraper(Scraper):
         delay = random.uniform(3.0, 8.0)
         time.sleep(delay)
 
-        response = self.session.post(self.SEARCH_GQL_URL, data=json.dumps(payload, separators=(',', ':')))
+        timeout = getattr(self, "request_timeout", 30)
+        response = self.session.post(
+            self.SEARCH_GQL_URL,
+            data=json.dumps(payload, separators=(',', ':')),
+            timeout=timeout,
+        )
         response = requests.post(
             self.SEARCH_GQL_URL,
             headers=DEFAULT_HEADERS,
             data=json.dumps(payload, separators=(',', ':')),
-            proxies=self.proxies
+            proxies=self.proxies,
+            timeout=timeout,
         )
 
         if response.status_code == 403:
