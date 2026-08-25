@@ -77,6 +77,20 @@ import json
 from pydantic import BaseModel
 
 
+def _new_http_session(*, impersonate: str | None = None, timeout: int | float | None = None):
+    """Create curl_cffi or stdlib Session. Pass timeout= when the constructor accepts it."""
+    kwargs = {}
+    if USE_CURL_CFFI and impersonate:
+        kwargs["impersonate"] = impersonate
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    try:
+        return requests.Session(**kwargs)
+    except TypeError:
+        kwargs.pop("timeout", None)
+        return requests.Session(**kwargs)
+
+
 DEFAULT_HEADERS = {
     'Content-Type': 'application/json',
     'Accept': '*/*',
@@ -163,17 +177,21 @@ class Scraper:
         self.property_type = scraper_input.property_type
 
         self.proxy = scraper_input.proxy
-        
+        timeout = scraper_input.request_timeout
+        self.request_timeout = DEFAULT_REQUEST_TIMEOUT if timeout is None else timeout
+
         # Create a fresh session per instance when using proxies (better for curl_cffi TLS fingerprinting)
         # or use shared session when no proxy is needed
         if self.proxy:
             # Create a new session for this instance with proxy
             if USE_CURL_CFFI:
                 impersonate_profile = get_random_impersonate()
-                self.session = requests.Session(impersonate=impersonate_profile)
+                self.session = _new_http_session(
+                    impersonate=impersonate_profile, timeout=self.request_timeout
+                )
                 logger.info(f"[HOMEHARVEST] Created new curl_cffi session with impersonate={impersonate_profile} for proxy")
             else:
-                self.session = requests.Session()
+                self.session = _new_http_session(timeout=self.request_timeout)
                 retries = Retry(
                     total=3, backoff_factor=4, status_forcelist=[429], allowed_methods=frozenset(["GET", "POST"])
                 )
@@ -226,10 +244,12 @@ class Scraper:
             if not Scraper.session:
                 if USE_CURL_CFFI:
                     impersonate_profile = get_random_impersonate()
-                    Scraper.session = requests.Session(impersonate=impersonate_profile)
+                    Scraper.session = _new_http_session(
+                        impersonate=impersonate_profile, timeout=self.request_timeout
+                    )
                     logger.info(f"[HOMEHARVEST] Created shared curl_cffi session with impersonate={impersonate_profile}")
                 else:
-                    Scraper.session = requests.Session()
+                    Scraper.session = _new_http_session(timeout=self.request_timeout)
                     retries = Retry(
                         total=3, backoff_factor=4, status_forcelist=[429], allowed_methods=frozenset(["GET", "POST"])
                     )
@@ -302,9 +322,6 @@ class Scraper:
         # Pagination control
         self.parallel = scraper_input.parallel
 
-        timeout = scraper_input.request_timeout
-        self.request_timeout = DEFAULT_REQUEST_TIMEOUT if timeout is None else timeout
-
     def search(self) -> list[Union[Property | dict]]: ...
 
     @staticmethod
@@ -317,52 +334,44 @@ class Scraper:
         device_id = str(uuid.uuid4()).upper()
         timeout = DEFAULT_REQUEST_TIMEOUT if request_timeout is None else request_timeout
 
+        token_headers = {
+            "Host": "graph.realtor.com",
+            "Accept": "*/*",
+            "Content-Type": "Application/json",
+            "X-Client-ID": "rdc_mobile_native,iphone",
+            "X-Visitor-ID": device_id,
+            "X-Client-Version": "24.21.23.679885",
+            "Accept-Language": "en-US,en;q=0.9",
+            "User-Agent": "Realtor.com/24.21.23.679885 CFNetwork/1494.0.7 Darwin/23.4.0",
+        }
+        token_body = json.dumps(
+            {
+                "grant_type": "device_mobile",
+                "device_id": device_id,
+                "client_app_id": "rdc_mobile_native,24.21.23.679885,iphone",
+            }
+        )
+
         # Use curl_cffi session for TLS fingerprinting if available
         if USE_CURL_CFFI:
-            # Create a temporary session with TLS fingerprinting for this request
             impersonate_profile = get_random_impersonate()
-            with requests.Session(impersonate=impersonate_profile) as session:
+            session = _new_http_session(impersonate=impersonate_profile, timeout=timeout)
+            try:
                 response = session.post(
                     "https://graph.realtor.com/auth/token",
-                    headers={
-                        "Host": "graph.realtor.com",
-                        "Accept": "*/*",
-                        "Content-Type": "Application/json",
-                        "X-Client-ID": "rdc_mobile_native,iphone",
-                        "X-Visitor-ID": device_id,
-                        "X-Client-Version": "24.21.23.679885",
-                        "Accept-Language": "en-US,en;q=0.9",
-                        "User-Agent": "Realtor.com/24.21.23.679885 CFNetwork/1494.0.7 Darwin/23.4.0",
-                    },
-                    data=json.dumps(
-                        {
-                            "grant_type": "device_mobile",
-                            "device_id": device_id,
-                            "client_app_id": "rdc_mobile_native,24.21.23.679885,iphone",
-                        }
-                    ),
+                    headers=token_headers,
+                    data=token_body,
                     timeout=timeout,
                 )
+            finally:
+                close = getattr(session, "close", None)
+                if callable(close):
+                    close()
         else:
             response = requests.post(
                 "https://graph.realtor.com/auth/token",
-                headers={
-                    "Host": "graph.realtor.com",
-                    "Accept": "*/*",
-                    "Content-Type": "Application/json",
-                    "X-Client-ID": "rdc_mobile_native,iphone",
-                    "X-Visitor-ID": device_id,
-                    "X-Client-Version": "24.21.23.679885",
-                    "Accept-Language": "en-US,en;q=0.9",
-                    "User-Agent": "Realtor.com/24.21.23.679885 CFNetwork/1494.0.7 Darwin/23.4.0",
-                },
-                data=json.dumps(
-                    {
-                        "grant_type": "device_mobile",
-                        "device_id": device_id,
-                        "client_app_id": "rdc_mobile_native,24.21.23.679885,iphone",
-                    }
-                ),
+                headers=token_headers,
+                data=token_body,
                 timeout=timeout,
             )
 

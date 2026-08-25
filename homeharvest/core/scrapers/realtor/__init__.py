@@ -24,7 +24,7 @@ from tenacity import (
     stop_after_attempt,
 )
 
-from .. import Scraper, DEFAULT_HEADERS
+from .. import Scraper
 from ....exceptions import AuthenticationError
 from ..models import (
     Property,
@@ -78,16 +78,12 @@ class RealtorScraper(Scraper):
         time.sleep(delay)
 
         timeout = getattr(self, "request_timeout", 30)
+        # One HTTP client only: curl_cffi (or stdlib) session. Do not overwrite with
+        # a second stdlib requests.post — that discarded the impersonate session and
+        # did not abort hung sockets in production.
         response = self.session.post(
             self.SEARCH_GQL_URL,
             data=json.dumps(payload, separators=(',', ':')),
-            timeout=timeout,
-        )
-        response = requests.post(
-            self.SEARCH_GQL_URL,
-            headers=DEFAULT_HEADERS,
-            data=json.dumps(payload, separators=(',', ':')),
-            proxies=self.proxies,
             timeout=timeout,
         )
 
